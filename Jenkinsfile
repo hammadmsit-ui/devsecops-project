@@ -16,7 +16,7 @@ pipeline {
     stage('SonarQube Analysis') {
       steps {
         withSonarQubeEnv('SonarQube-server') {
-          sh 'mvn -B clean verify sonar:sonar -Dsonar.projectKey=devsecops-project-key'
+          sh 'mvn -B clean verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar -Dsonar.projectKey=devsecops-project-key -Dsonar.host.url=$SONAR_HOST_URL -Dsonar.login=$SONAR_AUTH_TOKEN'
         }
       }
     }
