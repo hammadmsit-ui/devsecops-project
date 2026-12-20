@@ -1,0 +1,4 @@
+#Temporary exception: Spring Boot 3.5.16 resolves Spring Framework 6.2.19;
+# Trivy only lists 7.0.9 (Spring 7 / Boot 4) as fixed. Review on next Boot 3.5.x/4.x cycle.
+CVE-2026-47884 exp:2027-02-20
+CVE-2026-47890 exp:2027-02-20
