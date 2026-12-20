@@ -1,96 +1,77 @@
 pipeline {
-    agent any
-    tools { 
-        maven 'maven-3.8.6' 
+  agent any
+  environment {
+    IMAGE              = 'hhassan645/spring-boot-app'
+    BUCKET             = 'devsecops-trivy-reports-shah645-090291138543-us-east-2-an'
+    AWS_DEFAULT_REGION = 'us-east-2'
+  }
+  stages {
+    stage('Checkout') {
+      steps { checkout scm }
     }
-    stages {
-        stage('Checkout git') {
-            steps {
-               git branch: 'main', url: 'https://github.com/praveensirvi1212/DevSecOps-project'
-            }
-        }
-        
-        stage ('Build & JUnit Test') {
-            steps {
-                sh 'mvn install' 
-            }
-            post {
-               success {
-                    junit 'target/surefire-reports/**/*.xml'
-                }   
-            }
-        }
-        stage('SonarQube Analysis'){
-            steps{
-                withSonarQubeEnv('SonarQube-server') {
-                        sh 'mvn clean verify sonar:sonar \
-                        -Dsonar.projectKey=devsecops-project-key \
-                        -Dsonar.host.url=$sonarurl \
-                        -Dsonar.login=$sonarlogin'
-                }
-            }
-        }
-        stage("Quality Gate") {
-            steps {
-              timeout(time: 1, unit: 'HOURS') {
-                waitForQualityGate abortPipeline: true
-              }
-            }
-        }
-        
-        stage('Docker  Build') {
-            steps {
-      	        sh 'docker build -t praveensirvi/sprint-boot-app:v1.$BUILD_ID .'
-                sh 'docker image tag praveensirvi/sprint-boot-app:v1.$BUILD_ID praveensirvi/sprint-boot-app:latest'
-            }
-        }
-        stage('Image Scan') {
-            steps {
-      	        sh ' trivy image --format template --template "@/usr/local/share/trivy/templates/html.tpl" -o report.html praveensirvi/sprint-boot-app:latest '
-            }
-        }
-        stage('Upload Scan report to AWS S3') {
-              steps {
-                  sh 'aws s3 cp report.html s3://devsecops-project/'
-              }
-         }
-        stage('Docker  Push') {
-            steps {
-                withVault(configuration: [skipSslVerification: true, timeout: 60, vaultCredentialId: 'vault-cred', vaultUrl: 'http://your-vault-server-ip:8200'], vaultSecrets: [[path: 'secrets/creds/docker', secretValues: [[vaultKey: 'username'], [vaultKey: 'password']]]]) {
-                    sh "docker login -u ${username} -p ${password} "
-                    sh 'docker push praveensirvi/sprint-boot-app:v1.$BUILD_ID'
-                    sh 'docker push praveensirvi/sprint-boot-app:latest'
-                    sh 'docker rmi praveensirvi/sprint-boot-app:v1.$BUILD_ID praveensirvi/sprint-boot-app:latest'
-                }
-            }
-        }
-        stage('Deploy to k8s') {
-            steps {
-                script{
-                    kubernetesDeploy configs: 'spring-boot-deployment.yaml', kubeconfigId: 'kubernetes'
-                }
-            }
-        }
-        
- 
+    stage('Build & JUnit Test') {
+      steps { sh 'mvn -B clean install' }
+      post { always { junit allowEmptyResults: true, testResults: 'target/surefire-reports/**/*.xml' } }
     }
-    post{
-        always{
-            sendSlackNotifcation()
-            }
+    stage('SonarQube Analysis') {
+      steps {
+        withSonarQubeEnv('SonarQube-server') {
+          sh 'mvn -B clean verify sonar:sonar -Dsonar.projectKey=devsecops-project-key'
         }
+      }
+    }
+    stage('Quality Gate') {
+      steps { timeout(time: 10, unit: 'MINUTES') { waitForQualityGate abortPipeline: true } }
+    }
+    stage('Docker Build') {
+      steps { sh 'docker build -t $IMAGE:v1.$BUILD_ID -t $IMAGE:latest .' }
+    }
+    stage('Trivy Image Scan') {
+      steps {
+        sh 'trivy image --format template --template "@/opt/trivy/html.tpl" -o report.html $IMAGE:v1.$BUILD_ID'
+      }
+    }
+    stage('Upload Report to S3') {
+      steps {
+        withCredentials([usernamePassword(credentialsId: 'aws-s3',
+            usernameVariable: 'AWS_ACCESS_KEY_ID', passwordVariable: 'AWS_SECRET_ACCESS_KEY')]) {
+          sh 'aws s3 cp report.html s3://$BUCKET/build-$BUILD_ID/report.html'
+        }
+      }
+    }
+    stage('Trivy Gate') {
+      steps { sh 'trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed $IMAGE:v1.$BUILD_ID' }
+    }
+    stage('Docker Push') {
+      steps {
+        withVault(
+          configuration: [vaultUrl: 'http://vault:8200', vaultCredentialId: 'vault-approle', skipSslVerification: true],
+          vaultSecrets: [[path: 'secrets/creds/docker', engineVersion: 1, secretValues: [
+            [envVar: 'DOCKER_USER', vaultKey: 'username'],
+            [envVar: 'DOCKER_PASS', vaultKey: 'password']]]]
+        ) {
+          sh 'echo "$DOCKER_PASS" | docker login -u "$DOCKER_USER" --password-stdin'
+          sh 'docker push $IMAGE:v1.$BUILD_ID && docker push $IMAGE:latest'
+        }
+      }
+    }
+    stage('Deploy to Kubernetes') {
+      steps {
+        withCredentials([file(credentialsId: 'kubeconfig', variable: 'KUBECONFIG')]) {
+          sh '''
+            sed -i "s|image: .*|image: $IMAGE:v1.$BUILD_ID|" spring-boot-deployment.yaml
+            kubectl apply -f spring-boot-deployment.yaml
+            kubectl rollout status deployment --timeout=120s
+          '''
+        }
+      }
+    }
+  }
+  post {
+    always {
+      slackSend(channel: '#devops',
+                color: currentBuild.currentResult == 'SUCCESS' ? 'good' : 'danger',
+                message: "Job: ${env.JOB_NAME}\nBuild: #${env.BUILD_ID}\nStatus: *${currentBuild.currentResult}*\nURL: ${env.BUILD_URL}")
+    }
+  }
 }
-
-def sendSlackNotifcation()
-{
-    if ( currentBuild.currentResult == "SUCCESS" ) {
-        buildSummary = "Job_name: ${env.JOB_NAME}\n Build_id: ${env.BUILD_ID} \n Status: *SUCCESS*\n Build_url: ${BUILD_URL}\n Job_url: ${JOB_URL} \n"
-        slackSend( channel: "#devops", token: 'slack-token', color: 'good', message: "${buildSummary}")
-    }
-    else {
-        buildSummary = "Job_name: ${env.JOB_NAME}\n Build_id: ${env.BUILD_ID} \n Status: *FAILURE*\n Build_url: ${BUILD_URL}\n Job_url: ${JOB_URL}\n  \n "
-        slackSend( channel: "#devops", token: 'slack-token', color : "danger", message: "${buildSummary}")
-    }
-}
-
-    
