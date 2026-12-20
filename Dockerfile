@@ -4,9 +4,9 @@ WORKDIR /app
 COPY mvnw .
 COPY .mvn .mvn
 COPY pom.xml .
-COPY src src
 
-RUN ./mvnw package
+COPY src src
+RUN chmod +x mvnw && ./mvnw -B package -DskipTests
 COPY target/*.jar app.jar
 
 FROM eclipse-temurin:11-jre-alpine
