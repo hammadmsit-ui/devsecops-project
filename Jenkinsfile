@@ -28,7 +28,7 @@ pipeline {
     }
     stage('Trivy Image Scan') {
       steps {
-        sh 'trivy image --format template --template "@/opt/trivy/html.tpl" -o report.html $IMAGE:v1.$BUILD_ID'
+        sh 'trivy image --ignorefile .trivyignore --format template --template "@/opt/trivy/html.tpl" -o report.html $IMAGE:v1.$BUILD_ID'
       }
     }
     stage('Upload Report to S3') {
@@ -40,7 +40,7 @@ pipeline {
       }
     }
     stage('Trivy Gate') {
-      steps { sh 'trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed $IMAGE:v1.$BUILD_ID' }
+      steps { sh 'trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --ignorefile .trivyignore $IMAGE:v1.$BUILD_ID' }
     }
     stage('Docker Push') {
       steps {
