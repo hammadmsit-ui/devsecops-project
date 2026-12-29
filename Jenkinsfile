@@ -2,7 +2,7 @@ pipeline {
   agent any
   environment {
     IMAGE              = 'hhassan645/spring-boot-app'
-    BUCKET             = 'devsecops-trivy-reports-shah645-090291138543-us-east-2-an'
+    BUCKET             = "${env.REPORT_BUCKET}"
     AWS_DEFAULT_REGION = 'us-east-2'
   }
   stages {
